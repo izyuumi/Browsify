@@ -89,9 +89,11 @@ struct RuleEditorView: View {
                             Text(type.rawValue).tag(type)
                         }
                     }
+                    .accessibilityIdentifier("rule-editor-match")
 
                     TextField("Pattern", text: $pattern, prompt: Text(patternPrompt))
                         .accessibilityHint(matchTypeHint)
+                        .accessibilityIdentifier("rule-editor-pattern")
 
                     Text(matchTypeHint)
                         .font(.callout)
@@ -141,6 +143,7 @@ struct RuleEditorView: View {
                                 Text(browser.name).tag(browser.id as UUID?)
                             }
                         }
+                        .accessibilityIdentifier("rule-editor-browser")
 
                         if historyEntry == nil, let browser = selectedBrowser, !browser.profiles.isEmpty {
                             Picker("Profile", selection: $selectedProfile) {

@@ -104,17 +104,28 @@ final class BrowsifyUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Safari"].exists)
         create.click()
         XCTAssertTrue(app.staticTexts["Add Rule"].waitForExistence(timeout: 3))
-        let browser = app.popUpButtons["Browser"].firstMatch
-        XCTAssertTrue(browser.waitForExistence(timeout: 3))
+        let match = app.descendants(matching: .any)["rule-editor-match"].firstMatch
+        XCTAssertTrue(match.waitForExistence(timeout: 5))
+        match.click()
+        let endpoint = app.menuItems["Endpoint"].firstMatch
+        XCTAssertTrue(endpoint.waitForExistence(timeout: 3))
+        endpoint.click()
+        let pattern = app.textFields["rule-editor-pattern"].firstMatch
+        XCTAssertTrue(pattern.waitForExistence(timeout: 3))
+        XCTAssertEqual(pattern.value as? String, "https://docs.example.com/q4-roadmap")
+        let browser = app.descendants(matching: .any)["rule-editor-browser"].firstMatch
+        XCTAssertTrue(browser.waitForExistence(timeout: 5))
         browser.click()
-        app.menuItems["Google Chrome"].click()
+        let chrome = app.menuItems["Google Chrome"].firstMatch
+        XCTAssertTrue(chrome.waitForExistence(timeout: 3))
+        chrome.click()
         let add = app.buttons["Add"].firstMatch
         XCTAssertTrue(add.isEnabled)
         add.click()
         selectTab("Rules")
-        XCTAssertTrue(app.staticTexts["Exact Domain"].waitForExistence(timeout: 3))
-        let ruleRow = app.descendants(matching: .tableRow).containing(.staticText, identifier: "Exact Domain").firstMatch
-        XCTAssertTrue(ruleRow.staticTexts["Google Chrome"].exists)
+        XCTAssertTrue(app.staticTexts["Endpoint"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["https://docs.example.com/q4-roadmap"].exists)
+        XCTAssertTrue(app.staticTexts["Google Chrome"].exists)
     }
 
     func testSettingsScreensAndEditors() {
