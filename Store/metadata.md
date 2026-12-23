@@ -1,4 +1,4 @@
-# App Store Metadata — Browsify 1.0.4
+# App Store Metadata — Browsify 1.1.0
 
 ## Name (30 chars max)
 
@@ -24,6 +24,11 @@ RULES FOR THE ROUTINE
 • Send matches to any browser, a specific browser profile, or a desktop app
 • Rules run top to bottom; reorder them or switch one off without deleting it
 
+REDIRECTION HISTORY
+• Optionally record up to 200 links Browsify has handed off, on your Mac only
+• Select a recent link to create an exact domain, URL, or endpoint rule
+• Turn recording off, remove individual entries, or clear history without changing your rules
+
 A QUICK PICKER FOR THE REST
 • Links without a rule open a compact picker in the middle of your screen
 • Every browser gets a picker key — press 1, 2, 3 or any key you choose
@@ -46,7 +51,7 @@ TRY IT FIRST
 Choose Open a Link… from the menu bar to see exactly where a link would go before you make Browsify your default browser.
 
 PRIVATE BY DESIGN
-No account, no analytics, no network requests. Your rules and settings stay on your Mac.
+No account, no analytics, no network requests. Your rules, settings and optional redirection history stay on your Mac.
 
 Requires macOS 14.0 or later.
 
@@ -62,7 +67,7 @@ default,picker,chooser,router,url,profile,chrome,open with,redirect,tracking,men
 
 ## App Privacy
 
-Data Not Collected — app makes no network requests, stores settings locally in user defaults only.
+Data Not Collected — the app makes no network requests. Settings, rules and optional redirection history are stored locally on the Mac.
 
 ## Category
 
@@ -75,12 +80,12 @@ Paid up front: USD 4.99 base price with Apple-suggested equivalents in other ter
 
 ## What's New
 
-A cleaner, easier-to-read Browsify.
+Turn recent links into routing rules.
 
-• Refined layout, spacing and typography in the picker, Welcome window and Settings
-• Clearer labels and helpful empty states
-• Better VoiceOver labels, keyboard handling and larger-text support
-• Polished light and dark appearance
+• Optional redirection history shows where Browsify opened your links, stored only on your Mac
+• Create a rule for an exact domain, URL, or endpoint directly from history
+• New rules take priority over automatic app routing
+• Disable recording or clear history whenever you want, without removing your rules
 
 ## Review Notes (for App Review)
 
@@ -94,7 +99,8 @@ To test (about one minute):
 2. Fastest check — in the Welcome window click "Test Browsify with a Link…" (or pick it from the menu bar icon), accept the pre-filled https://www.apple.com, and click Open. Browsify's picker panel appears listing installed browsers; click one or press its displayed shortcut. In Settings > Browsers, click a browser's Picker key button, then press a key. Letters, numbers, symbols, Space, Return, arrows, and function keys are supported; Escape cancels recording, and Command/Control/Option combinations are ignored.
 3. Full end-to-end check — in the Welcome window click "Set as Default Browser" and confirm the macOS system prompt. The Welcome window then shows "Browsify is your default browser". Now click any http/https link in another app (Mail, Messages), or run `open https://www.apple.com` in Terminal; the same picker appears. This works whether or not Browsify is already running.
 4. For rule-based routing: open Settings from the menu bar icon, go to Rules, add a rule — Match "Domain", Pattern "apple.com", Open With Safari. An apple.com link now opens in Safari immediately with no picker; other links still show the picker.
-5. To restore the previous default: System Settings > Desktop & Dock > Default web browser.
+5. To test History, enable Record redirection history in Settings > History. Use Open a Link… and hand a synthetic test URL to a browser. Select Create Rule… beside it, choose a match type and browser, then Add. The new rule appears at the top of Settings > Rules. Disable recording or clear history independently; the rule remains.
+6. To restore the previous default: System Settings > Desktop & Dock > Default web browser.
 
 Note on step 3: routing links from other apps requires Browsify to be the default browser. Until macOS is told to deliver http/https links to it, no links reach the app. This is inherent to this category of utility (the same as long-approved apps such as Velja), which is why step 2 exists.
 
