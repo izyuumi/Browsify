@@ -1,5 +1,7 @@
 # `make` renders the App Store preview from source. See README.md.
 OUT ?= /tmp/coder-browsify/browsify-motion-preview.mp4
+# Recipes read OUT from the environment, because Make splits paths that contain spaces.
+export OUT
 SHELL := /bin/bash
 APP := ../../../Browsify
 APP_SOURCES := $(filter-out $(APP)/BrowsifyApp.swift,$(wildcard $(APP)/*.swift $(APP)/*/*.swift))
@@ -12,14 +14,20 @@ SEGMENTS := $(patsubst %,$(B)/part-%.mkv,000 153 306 459 612)
 .PHONY: all ui stills
 
 all:
-	@$(MAKE) --no-print-directory -j5 $(OUT)
+	@$(MAKE) --no-print-directory -j5 $(B)/preview.mp4
+	mkdir -p "$$(dirname "$$OUT")"
+	cp $(B)/preview.mp4 "$$OUT"
 
-# A stub bundle, so macOS renders the current app icon exactly as it does in the Dock.
+# This Makefile holds the build, capture, frame and encode settings, so a change to it rebuilds everything.
+$(ICON)/Contents/Info.plist $(B)/capture $(B)/ui/.done $(B)/film $(SEGMENTS) $(B)/audio.wav $(B)/preview.mp4: Makefile
+
+# A stub bundle, so macOS renders the current app icon exactly as it does in the Dock. The paths are
+# absolute because concurrent actool runs share a daemon that resolves relative ones in either folder.
 $(ICON)/Contents/Info.plist: $(APP)/AppIcon.icon/icon.json $(wildcard $(APP)/AppIcon.icon/Assets/*)
 	mkdir -p $(ICON)/Contents/Resources $(ICON)/Contents/MacOS
 	cp /usr/bin/true $(ICON)/Contents/MacOS/Icon
-	xcrun actool $(APP)/AppIcon.icon --compile $(ICON)/Contents/Resources --app-icon AppIcon --platform macosx \
-	  --minimum-deployment-target 14.0 --output-partial-info-plist $@ > $(B)/actool.log
+	xcrun actool "$(CURDIR)/$(APP)/AppIcon.icon" --compile "$(CURDIR)/$(ICON)/Contents/Resources" --app-icon AppIcon --platform macosx \
+	  --minimum-deployment-target 14.0 --output-partial-info-plist "$(CURDIR)/$@" > $(B)/actool.log
 	plutil -insert CFBundleExecutable -string Icon $@
 	plutil -insert CFBundlePackageType -string APPL $@
 	plutil -insert CFBundleIdentifier -string to.yumi.Browsify.PreviewIcon $@
@@ -31,16 +39,26 @@ $(B)/capture: Capture.swift Story.swift $(APP_SOURCES) $(APP)/BrowsifyApp.swift
 	swiftc -suppress-warnings -parse-as-library -D DEBUG -swift-version 5 -default-isolation MainActor \
 	  -o $@ Capture.swift Story.swift $(B)/BrowsifyApp.swift $(APP_SOURCES)
 
+# DemoData names its preferences after the bundle identifier. A throwaway bundle per run keeps
+# concurrent captures apart, and the trap removes its preferences even if the capture crashes.
 $(B)/ui/.done: $(B)/capture $(ICON)/Contents/Info.plist
 	mkdir -p $(@D)
-	$(B)/capture $(@D) $(ICON) --demo-data 2> $(B)/capture.log || { tail -20 $(B)/capture.log; exit 1; }
+	id=to.yumi.Browsify.PreviewCapture.$$(uuidgen); run=$$(mktemp -d $(B)/run.XXXXXX); \
+	trap 'for domain in "$$id" "$$id.DemoData"; do defaults delete "$$domain" 2> /dev/null; \
+	  rm -f "$$HOME/Library/Preferences/$$domain.plist"; done; rm -rf "$$run"' EXIT; \
+	mkdir -p "$$run/Capture.app/Contents/MacOS" && cp $(B)/capture "$$run/Capture.app/Contents/MacOS/" && \
+	plutil -create xml1 "$$run/Capture.app/Contents/Info.plist" && \
+	plutil -insert CFBundleIdentifier -string "$$id" "$$run/Capture.app/Contents/Info.plist" && \
+	plutil -insert CFBundleExecutable -string capture "$$run/Capture.app/Contents/Info.plist" && \
+	plutil -insert CFBundlePackageType -string APPL "$$run/Capture.app/Contents/Info.plist" && \
+	"$$run/Capture.app/Contents/MacOS/capture" $(@D) $(ICON) --demo-data 2> $(B)/capture.log || { tail -20 $(B)/capture.log; exit 1; }
 	touch $@
 
 ui: $(B)/ui/.done
 
 $(B)/film: Film.swift Soundtrack.swift Story.swift
 	mkdir -p $(B)
-	swiftc -O -parse-as-library -swift-version 5 -default-isolation MainActor -o $@ $^
+	swiftc -O -parse-as-library -swift-version 5 -default-isolation MainActor -o $@ $(filter %.swift,$^)
 
 $(B)/part-%.mkv: $(B)/film $(B)/ui/.done
 	set -o pipefail; $(B)/film $(B)/ui frames $* 153 | ffmpeg -v error -y -f rawvideo -pix_fmt bgra -s 1920x1080 -r 30 -i - \
@@ -54,8 +72,7 @@ VIDEO := -vf "noise=alls=3:allf=t,scale=out_color_matrix=bt709:out_range=tv,form
   -c:v libx264 -preset medium -profile:v high -level:v 4.0 -b:v 11M -maxrate 12M -bufsize 12M -g 60 \
   -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -passlogfile $(B)/x264
 
-$(OUT): $(SEGMENTS) $(B)/audio.wav
-	mkdir -p $(@D)
+$(B)/preview.mp4: $(SEGMENTS) $(B)/audio.wav
 	printf "file '%s'\n" $(notdir $(SEGMENTS)) > $(B)/parts.txt
 	ffmpeg -v error -y -f concat -i $(B)/parts.txt $(VIDEO) -pass 1 -an -f null -
 	ffmpeg -v error -y -f concat -i $(B)/parts.txt -i $(B)/audio.wav $(VIDEO) -pass 2 \

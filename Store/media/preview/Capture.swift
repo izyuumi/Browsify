@@ -1,37 +1,55 @@
 // Hosts Browsify's real SwiftUI views with DemoData and writes 3x PNGs for the film.
 // Usage: capture <output-dir> <Icon.app> --demo-data
 import AppKit
+import ScreenCaptureKit
 import SwiftUI
 
-/// Offscreen window that renders at 3x and looks active, without taking focus from the user.
-private final class CaptureWindow: NSWindow {
+/// Window parked offscreen that renders at 3x. A nonactivating panel can be the key window, so its
+/// controls draw as active, while the app the user is working in stays active.
+private final class CaptureWindow: NSPanel {
     static let scale: CGFloat = 3
     override var backingScaleFactor: CGFloat { Self.scale }
-    override var isKeyWindow: Bool { true }
-    override var isMainWindow: Bool { true }
-    // AppKit asks these private hooks whether to draw active controls.
-    @objc func hasKeyAppearance() -> Bool { true }
-    @objc func hasMainAppearance() -> Bool { true }
-    @objc func _hasActiveAppearance() -> Bool { true }
-    @objc func _hasKeyAppearance() -> Bool { true }
-    @objc func _hasMainAppearance() -> Bool { true }
-    @objc func _hasActiveControls() -> Bool { true }
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+    /// While this window is key it receives the user's typing, which must not edit the demo.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type != .keyDown { super.sendEvent(event) }
+    }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
+/// Stand-ins for the meeting apps, so Browsify's real URLHandler can route to them on any Mac.
+private enum MeetingApps {
+    static let ids = ["us.zoom.xos", "com.microsoft.teams2", "com.tinyspeck.slackmacgap"]
+    /// Rule rows show an app icon only when that app is installed, so the stand-ins exist only
+    /// while links are being routed. The rows then look the same on every Mac.
+    static var installed = false
+    static var opened: [(link: String, app: URL)] = []
+    static func url(_ id: String) -> URL { URL(fileURLWithPath: "/Demo/\(id).app") }
+}
+
 extension NSWorkspace {
-    /// Rule rows show an app icon only when that app is installed. Report the meeting apps as
-    /// missing so the capture is the same on every Mac.
     @objc func demo_urlForApplication(withBundleIdentifier id: String) -> URL? {
-        ["us.zoom.xos", "com.microsoft.teams2", "com.tinyspeck.slackmacgap"].contains(id)
-            ? nil : demo_urlForApplication(withBundleIdentifier: id)
+        guard MeetingApps.ids.contains(id) else { return demo_urlForApplication(withBundleIdentifier: id) }
+        return MeetingApps.installed ? MeetingApps.url(id) : nil
     }
 
-    static func hideMeetingApps() {
-        method_exchangeImplementations(
-            class_getInstanceMethod(self, #selector(urlForApplication(withBundleIdentifier:)))!,
-            class_getInstanceMethod(self, #selector(demo_urlForApplication(withBundleIdentifier:)))!
-        )
+    /// Records what Browsify would open. Nothing is ever launched.
+    @objc func demo_open(
+        _ urls: [URL], withApplicationAt app: URL, configuration: OpenConfiguration,
+        completionHandler: ((NSRunningApplication?, (any Error)?) -> Void)?
+    ) {
+        MeetingApps.opened += urls.map { ($0.absoluteString, app) }
+    }
+
+    static func useMeetingAppStandIns() {
+        for (real, demo) in [
+            (#selector(urlForApplication(withBundleIdentifier:)), #selector(demo_urlForApplication(withBundleIdentifier:))),
+            (NSSelectorFromString("openURLs:withApplicationAtURL:configuration:completionHandler:"),
+             #selector(demo_open(_:withApplicationAt:configuration:completionHandler:)))
+        ] {
+            method_exchangeImplementations(class_getInstanceMethod(self, real)!, class_getInstanceMethod(self, demo)!)
+        }
     }
 }
 
@@ -39,11 +57,14 @@ extension NSWorkspace {
 enum Capture {
     static func main() {
         precondition(DemoData.isEnabled, "Run with --demo-data; real settings must never be captured.")
+        // The bundle identifier names the preferences that DemoData wipes, so every run needs its own.
+        precondition(Bundle.main.bundleIdentifier?.hasPrefix("to.yumi.Browsify.PreviewCapture.") == true,
+                     "Run through the Makefile, which gives each capture its own bundle identifier.")
         let output = URL(fileURLWithPath: CommandLine.arguments[1])
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.appearance = NSAppearance(named: .aqua)
-        NSWorkspace.hideMeetingApps()
+        NSWorkspace.useMeetingAppStandIns()
         defer { DemoData.wipe() }
 
         let iconApp = URL(fileURLWithPath: CommandLine.arguments[2]).path
@@ -54,8 +75,11 @@ enum Capture {
         let engine = handler.getRuleEngine()
         settle()
 
-        let (safari, chrome) = (DemoData.browsers[0], DemoData.browsers[1])
-        let (work, personal) = (DemoData.chromeProfiles[0].id, DemoData.chromeProfiles[1].id)
+        // Looked up by the names the film shows, so a reordered DemoData cannot swap them.
+        func browser(_ name: String) -> Browser { DemoData.browsers.first { $0.name == name }! }
+        func profile(_ name: String) -> UUID { DemoData.chromeProfiles.first { $0.name == name }!.id }
+        let (safari, chrome) = (browser("Safari"), browser("Google Chrome"))
+        let (work, personal) = (profile("Work"), profile("Personal"))
         for browser in [safari, chrome, DemoData.browsers[3]] {
             guard let image = browser.iconImage else { fatalError("Install \(browser.name) to capture its icon") }
             write(image, "icon-\(browser.name)", output)
@@ -84,16 +108,30 @@ enum Capture {
         }
 
         // The film's links must really take the routes it shows.
-        func route(_ link: String, from source: String? = nil) -> UUID? {
-            engine.findMatchingRule(for: URL(string: link)!, sourceApp: source)?.id
+        func check(_ link: String, from source: String? = nil, opens target: RuleTarget?) {
+            let url = URL(string: link)!
+            let found = engine.findMatchingRule(for: url, sourceApp: source)?.target
+            precondition(found == target, "\(link) matches \(String(describing: found)), not \(String(describing: target))")
+
+            MeetingApps.opened = []
+            handler.handleURL(url, sourceApp: source)
+            // In demo mode Browser.openURL only logs, so browser links open nothing here.
+            var app: URL?
+            if case .desktopApp(let id) = target { app = MeetingApps.url(id) }
+            precondition(MeetingApps.opened.map(\.app) == [app].compactMap { $0 }, "\(link) opened \(MeetingApps.opened)")
+            precondition(MeetingApps.opened.allSatisfy { $0.link == link }, "\(link) opened as \(MeetingApps.opened)")
+            precondition(handler.showBrowserPicker == (target == nil), "\(link): wrong picker state")
+            handler.cancelPicker()
         }
-        precondition(route(Story.work) == rules[0].id)
-        precondition(route(Story.docs) == rules[1].id)
-        precondition(route(Story.unmatched, from: "com.apple.mail") == rules[2].id)
-        precondition(route(Story.zoom) == rules[3].id)
-        precondition(route(Story.teams) == rules[4].id)
-        precondition(route(Story.slack) == rules[5].id)
-        precondition(route(Story.unmatched) == nil)
+        MeetingApps.installed = true
+        check(Story.work, opens: .browser(browserId: chrome.id, profileId: work))
+        check(Story.docs, opens: .browser(browserId: safari.id, profileId: nil))
+        check(Story.unmatched, from: "com.apple.mail", opens: .browser(browserId: chrome.id, profileId: personal))
+        check(Story.zoom, opens: .desktopApp(bundleId: "us.zoom.xos"))
+        check(Story.teams, opens: .desktopApp(bundleId: "com.microsoft.teams2"))
+        check(Story.slack, opens: .desktopApp(bundleId: "com.tinyspeck.slackmacgap"))
+        check(Story.unmatched, opens: nil)
+        MeetingApps.installed = false
         precondition(URLCleaner.shared.cleanURL(URL(string: Story.cleaned + Story.trackers)!).absoluteString == Story.cleaned)
 
         shoot(RuleEditorView(ruleEngine: engine, browserDetector: detector, profileManager: .shared, rule: rules[0]),
@@ -118,19 +156,24 @@ enum Capture {
         let host = NSHostingController(rootView: view.environment(\.controlActiveState, .key))
         let window = CaptureWindow(
             contentRect: .zero,
-            styleMask: titled ? [.titled, .closable, .miniaturizable, .resizable] : .borderless,
+            styleMask: titled ? [.nonactivatingPanel, .titled, .closable, .miniaturizable, .resizable] : [.nonactivatingPanel, .borderless],
             backing: .buffered, defer: false
         )
         window.isReleasedWhenClosed = false
+        window.hidesOnDeactivate = false
         window.isOpaque = titled
         if !titled { window.backgroundColor = .clear }
         window.contentViewController = host
         window.setContentSize(size ?? host.sizeThatFits(in: NSSize(width: 2_000, height: 2_000)))
-        let origin = NSPoint(x: -9_000, y: -9_000)
+        // ScreenCaptureKit refuses windows that are fully offscreen, so leave one corner point on the
+        // rightmost display.
+        guard let screen = NSScreen.screens.max(by: { $0.frame.maxX < $1.frame.maxX }) else { fatalError("No display") }
+        let origin = NSPoint(x: screen.frame.maxX - 1, y: screen.frame.minY + 1 - window.frame.height)
         window.setFrameOrigin(origin)
         window.orderFrontRegardless()
         window.setFrameOrigin(origin)
-        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        window.makeKey()
+        window.makeMain()
         settle()
 
         let target = titled ? window.contentView!.superview! : window.contentView!
@@ -145,20 +188,46 @@ enum Capture {
         bitmap.size = bounds.size
         target.cacheDisplay(in: bounds, to: bitmap)
         if titled { drawTabBar(of: window, frameView: target, into: bitmap) }
+        // Without focus the controls draw grey, so stop rather than ship that.
+        guard window.isKeyWindow else { fatalError("\(name) lost keyboard focus. Run make again without clicking elsewhere.") }
         write(bitmap, name, output)
         window.close()
     }
 
-    /// `cacheDisplay` drops Liquid Glass labels, so the settings tabs come from the window server:
-    /// magnify this window's own layer tree and read it back in slices. Only this window is read.
-    private static func drawTabBar(of window: NSWindow, frameView: NSView, into bitmap: NSBitmapImageRep) {
-        typealias WindowImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
-        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else {
-            fatalError("Window capture unavailable")
+    /// One of this process's own windows, at 1x and without its shadow. `currentProcess` lists no
+    /// other app's windows, which is why it needs no Screen Recording permission.
+    private static func windowImage(_ window: NSWindow) -> CGImage {
+        var result: Result<CGImage, any Error>?
+        Task {
+            do {
+                let content = try await SCShareableContent.currentProcess
+                guard let own = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
+                    fatalError("ScreenCaptureKit does not list the capture window")
+                }
+                let configuration = SCStreamConfiguration()
+                configuration.width = Int(window.frame.width)
+                configuration.height = Int(window.frame.height)
+                configuration.captureResolution = .nominal
+                configuration.ignoreShadowsSingleWindow = true
+                configuration.ignoreGlobalClipSingleWindow = true
+                configuration.showsCursor = false
+                configuration.colorSpaceName = CGColorSpace.sRGB
+                result = .success(try await SCScreenshotManager.captureImage(
+                    contentFilter: SCContentFilter(desktopIndependentWindow: own), configuration: configuration))
+            } catch { result = .failure(error) }
         }
-        let windowImage = unsafeBitCast(symbol, to: WindowImage.self)
-        let includingWindow: UInt32 = 1 << 3, ignoreFramingNominalResolution: UInt32 = 1 | 1 << 4
+        let deadline = Date().addingTimeInterval(20)
+        while result == nil, Date() < deadline { settle(0.02) }
+        switch result {
+        case .success(let image): return image
+        case .failure(let error): fatalError("Window capture failed: \(error)")
+        case nil: fatalError("Window capture timed out")
+        }
+    }
 
+    /// `cacheDisplay` drops Liquid Glass labels, so the settings tabs come from the window server:
+    /// magnify this window's own layer tree and read it back in slices.
+    private static func drawTabBar(of window: NSWindow, frameView: NSView, into bitmap: NSBitmapImageRep) {
         let scale = CaptureWindow.scale
         let size = frameView.bounds.size
         let bar = NSRect(x: 100, y: size.height - 51, width: size.width - 200, height: 50)
@@ -170,7 +239,12 @@ enum Capture {
             layer.contentsScale = scale
             layer.sublayers?.forEach(sharpen)
         }
-        frameView.subviews.filter { $0.className == "NSTitlebarContainerView" }.compactMap(\.layer).forEach(sharpen)
+        // The title bar is the part of the frame that holds the close button.
+        guard let closeButton = window.standardWindowButton(.closeButton),
+              let titleBar = frameView.subviews.first(where: closeButton.isDescendant)?.layer else {
+            fatalError("No title bar to capture")
+        }
+        sharpen(titleBar)
 
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
@@ -187,8 +261,7 @@ enum Capture {
             CATransaction.commit()
             CATransaction.flush()
             settle(0.2)
-            guard let image = windowImage(.null, includingWindow, UInt32(window.windowNumber), ignoreFramingNominalResolution)?
-                .takeRetainedValue() else { fatalError("Window capture failed") }
+            let image = windowImage(window)
             let pixels = CGRect(x: inset, y: size.height - inset - bar.height * scale,
                                 width: sliceWidth * scale, height: bar.height * scale)
             guard let slice = image.cropping(to: pixels) else { fatalError("Bad tab bar slice") }
