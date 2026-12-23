@@ -35,7 +35,8 @@ struct BrowserPickerView: View {
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity)
                     .help(url.absoluteString)
-                    .accessibilityLabel(url.absoluteString)
+                    .accessibilityLabel("Link to open")
+                    .accessibilityValue(url.absoluteString)
                     .accessibilityIdentifier("browser-picker-url")
             }
 

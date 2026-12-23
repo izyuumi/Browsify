@@ -129,16 +129,20 @@ final class BrowsifyUITests: XCTestCase {
             let decoded = value.removingPercentEncoding ?? value
             return ["report one.html", "report two.HTM"].first(where: { decoded.hasSuffix($0) })
         }
-        let firstName = try XCTUnwrap(filename(urlLabel.label), "Unexpected URL: \(urlLabel.label)")
+        func displayedFilename() -> String? {
+            // On macOS static text exposes its content as AXValue, not AXTitle.
+            filename(urlLabel.value as? String ?? "") ?? filename(urlLabel.label)
+        }
+        let firstName = try XCTUnwrap(displayedFilename(), "Unexpected URL: \(urlLabel.debugDescription)")
         let safari = picker.buttons["Open in Safari"].firstMatch
         XCTAssertTrue(safari.waitForExistence(timeout: 5))
         safari.click()
         let secondVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            urlLabel.exists && filename(urlLabel.label) != nil && filename(urlLabel.label) != firstName
+            urlLabel.exists && displayedFilename() != nil && displayedFilename() != firstName
         }, object: nil)
         wait(for: [secondVisible], timeout: 5)
-        XCTAssertNotEqual(filename(urlLabel.label), firstName)
-        XCTAssertNotNil(filename(urlLabel.label))
+        XCTAssertNotEqual(displayedFilename(), firstName)
+        XCTAssertNotNil(displayedFilename())
         safari.click()
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: picker)
         wait(for: [closed], timeout: 5)
@@ -179,7 +183,18 @@ final class BrowsifyUITests: XCTestCase {
         selectTab("Rules")
         XCTAssertTrue(app.staticTexts["Endpoint"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["https://docs.example.com/q4-roadmap"].exists)
-        XCTAssertTrue(app.staticTexts["Google Chrome"].exists)
+        let edit = app.buttons["Edit rule for https://docs.example.com/q4-roadmap"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5), app.debugDescription)
+        edit.click()
+        // Reopen this exact saved rule instead of matching a potentially unrelated
+        // browser name in the combined accessibility element of another row.
+        let savedMatch = app.descendants(matching: .any)["rule-editor-match"].firstMatch
+        let savedPattern = app.textFields["rule-editor-pattern"].firstMatch
+        let savedBrowser = app.descendants(matching: .any)["rule-editor-browser"].firstMatch
+        XCTAssertTrue(savedMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(savedMatch.value as? String, "Endpoint")
+        XCTAssertEqual(savedPattern.value as? String, "https://docs.example.com/q4-roadmap")
+        XCTAssertEqual(savedBrowser.value as? String, "Google Chrome")
     }
 
     func testSettingsScreensAndEditors() {
