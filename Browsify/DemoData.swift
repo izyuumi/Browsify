@@ -113,6 +113,7 @@ enum DemoData {
         case "preferences": .preferences
         case "browsers": .browsers
         case "rules": .rules
+        case "history": .history
         case "profiles": .profiles
         case "about": .about
         default: nil

@@ -12,10 +12,11 @@ struct RuleEditorView: View {
     @Environment(\.dismiss) var dismiss
 
     let rule: RoutingRule?
+    let historyEntry: URLHistoryEntry?
 
     @State private var matchType: RuleMatchType
     @State private var pattern: String
-    @State private var selectedBrowser: Browser?
+    @State private var selectedBrowserId: UUID?
     @State private var selectedProfile: BrowserProfile?
     @State private var selectedDesktopApp: DesktopApp?
     @State private var targetType: TargetType = .browser
@@ -26,25 +27,29 @@ struct RuleEditorView: View {
         case desktopApp
     }
 
-    init(ruleEngine: RuleEngine, browserDetector: BrowserDetector, profileManager: ProfileManager, rule: RoutingRule?) {
+    init(ruleEngine: RuleEngine, browserDetector: BrowserDetector, profileManager: ProfileManager, rule: RoutingRule?, historyEntry: URLHistoryEntry? = nil) {
         self.ruleEngine = ruleEngine
         self.browserDetector = browserDetector
         self.profileManager = profileManager
         self.rule = rule
+        self.historyEntry = historyEntry
 
-        _matchType = State(initialValue: rule?.matchType ?? .domain)
-        _pattern = State(initialValue: rule?.pattern ?? "")
+        let initialType: RuleMatchType = rule?.matchType ?? (historyEntry == nil ? .domain : .exactDomain)
+        _matchType = State(initialValue: initialType)
+        _pattern = State(initialValue: rule?.pattern ?? historyEntry?.pattern(for: initialType) ?? "")
         _selectedProfileIds = State(initialValue: Set(rule?.profileIds ?? []))
 
-        if let rule = rule {
-            switch rule.target {
+        if let target = rule?.target ?? historyEntry?.target {
+            switch target {
             case .browser(let browserId, let profileId):
                 _targetType = State(initialValue: .browser)
-                _selectedBrowser = State(initialValue: browserDetector.browsers.first(where: { $0.id == browserId }))
-                if let profileId = profileId {
-                    _selectedProfile = State(initialValue: _selectedBrowser.wrappedValue?.profiles.first(where: { $0.id == profileId }))
+                let browser = browserDetector.browsers.first(where: { $0.id == browserId })
+                _selectedBrowserId = State(initialValue: browser?.id)
+                if historyEntry == nil, let profileId {
+                    _selectedProfile = State(initialValue: browser?.profiles.first(where: { $0.id == profileId }))
                 }
             case .desktopApp(let bundleId):
+                if historyEntry != nil { break }
                 _targetType = State(initialValue: .desktopApp)
                 let foundApp = DesktopApp.knownApps.first(where: { $0.bundleIdentifier == bundleId })
                 NSLog("[RuleEditorView] Loading rule with desktop app target: \(bundleId)")
@@ -80,7 +85,7 @@ struct RuleEditorView: View {
             Form {
                 Section("When a Link Matches") {
                     Picker("Match", selection: $matchType) {
-                        ForEach(RuleMatchType.allCases, id: \.self) { type in
+                        ForEach(historyEntry == nil ? RuleMatchType.allCases : [.exactDomain, .exactURL, .endpoint], id: \.self) { type in
                             Text(type.rawValue).tag(type)
                         }
                     }
@@ -115,22 +120,29 @@ struct RuleEditorView: View {
                 }
 
                 Section("Open With") {
-                    Picker("Open with", selection: $targetType) {
-                        Text("Browser").tag(TargetType.browser)
-                        Text("Desktop App").tag(TargetType.desktopApp)
+                    if historyEntry != nil {
+                        Text("This new rule is checked first, before automatic routing.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    if historyEntry == nil {
+                        Picker("Open with", selection: $targetType) {
+                            Text("Browser").tag(TargetType.browser)
+                            Text("Desktop App").tag(TargetType.desktopApp)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                    }
 
                     if targetType == .browser {
-                        Picker("Browser", selection: $selectedBrowser) {
-                            Text("Choose a Browser").tag(nil as Browser?)
+                        Picker("Browser", selection: $selectedBrowserId) {
+                            Text("Choose a Browser").tag(nil as UUID?)
                             ForEach(browserDetector.browsers) { browser in
-                                Text(browser.name).tag(browser as Browser?)
+                                Text(browser.name).tag(browser.id as UUID?)
                             }
                         }
 
-                        if let browser = selectedBrowser, !browser.profiles.isEmpty {
+                        if historyEntry == nil, let browser = selectedBrowser, !browser.profiles.isEmpty {
                             Picker("Profile", selection: $selectedProfile) {
                                 Text("Default Profile").tag(nil as BrowserProfile?)
                                 ForEach(browser.profiles) { profile in
@@ -186,6 +198,18 @@ struct RuleEditorView: View {
         .onAppear {
             browserDetector.detectBrowsers()
         }
+        .onChange(of: matchType) { _, newType in
+            if let historyEntry { pattern = historyEntry.pattern(for: newType) }
+        }
+        .onChange(of: selectedBrowserId) { _, _ in
+            if let selectedProfile, selectedBrowser?.profiles.contains(selectedProfile) != true {
+                self.selectedProfile = nil
+            }
+        }
+    }
+
+    private var selectedBrowser: Browser? {
+        browserDetector.browsers.first { $0.id == selectedBrowserId }
     }
 
     private var matchTypeHint: String {
@@ -194,6 +218,12 @@ struct RuleEditorView: View {
             return "Match the host name. Supports wildcards, e.g. *.google.com, mail.* or github.com"
         case .urlPattern:
             return "Match the full URL. Supports wildcards, e.g. https://meet.google.com/*, *zoom.us*"
+        case .exactDomain:
+            return "Match precisely this host, across paths and queries (not subdomains)."
+        case .exactURL:
+            return "Match only this complete URL, including its query and fragment."
+        case .endpoint:
+            return "Match this origin and exact path, with any query or fragment."
         case .sourceApp:
             return "Match the source application bundle ID, e.g. com.apple.mail, com.microsoft.Outlook"
         }
@@ -204,11 +234,28 @@ struct RuleEditorView: View {
         case .domain: return "github.com"
         case .urlPattern: return "https://meet.google.com/*"
         case .sourceApp: return "com.apple.mail"
+        case .exactDomain: return "docs.example.com"
+        case .exactURL: return "https://example.com/path?mode=edit"
+        case .endpoint: return "https://example.com/path"
+        }
+    }
+
+    private var validPattern: Bool {
+        guard !pattern.isEmpty else { return false }
+        switch matchType {
+        case .exactDomain:
+            guard let url = URL(string: "https://\(pattern)") else { return false }
+            return url.host?.caseInsensitiveCompare(pattern) == .orderedSame
+        case .exactURL, .endpoint:
+            guard let url = URL(string: pattern) else { return false }
+            return RoutingRule.endpointPattern(for: url) != nil && url.absoluteString == pattern
+        default:
+            return true
         }
     }
 
     private var canSave: Bool {
-        !pattern.isEmpty && (
+        validPattern && (
             (targetType == .browser && selectedBrowser != nil) ||
             (targetType == .desktopApp && selectedDesktopApp != nil)
         )
@@ -218,7 +265,7 @@ struct RuleEditorView: View {
         let availableProfileIds = Set(profileManager.profiles.map(\.id))
         let target: RuleTarget
         if targetType == .browser, let browser = selectedBrowser {
-            target = .browser(browserId: browser.id, profileId: selectedProfile?.id)
+            target = .browser(browserId: browser.id, profileId: historyEntry == nil ? selectedProfile?.id : nil)
         } else if targetType == .desktopApp, let app = selectedDesktopApp {
             target = .desktopApp(bundleId: app.bundleIdentifier)
         } else {
@@ -237,7 +284,7 @@ struct RuleEditorView: View {
         if rule != nil {
             ruleEngine.updateRule(newRule)
         } else {
-            ruleEngine.addRule(newRule)
+            ruleEngine.addRule(newRule, first: historyEntry != nil)
         }
 
         dismiss()

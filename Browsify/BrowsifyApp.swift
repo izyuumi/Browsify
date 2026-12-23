@@ -112,7 +112,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--export-ui-screens") {
-            DispatchQueue.main.async {
+            // Use the same asynchronous routing callback before rendering the demo history.
+            URLHistory.shared.setEnabled(true)
+            urlHandler.handleURL(DemoData.pickerURL, sourceApp: nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                 do {
                     let directory = try UIScreenshotExporter.export()
                     print("BROWSIFY_UI_SCREENSHOT_DIR=\(directory.path)")
@@ -582,6 +585,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             handler.sourceApplication = Bundle.main.bundleIdentifier
             handler.showBrowserPicker = true
         case "settings":
+            showSettings()
+        case "history":
+            guard DemoData.isEnabled else { return }
+            URLHistory.shared.setEnabled(true)
+            URLHandler.shared.handleURL(DemoData.pickerURL, sourceApp: nil)
             showSettings()
         default:
             assertionFailure("Unknown UI-test screen: \(screen)")

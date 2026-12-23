@@ -41,20 +41,21 @@ class URLHandler: NSObject, ObservableObject {
         // Clean URL (strip tracking parameters)
         let cleanedURL = urlCleaner.cleanURL(url, stripTracking: urlCleaner.shouldStripTracking())
 
-        // Check for desktop app handlers first
-        NSLog("[URLHandler] Checking desktop app handlers for URL: \(cleanedURL.absoluteString)")
-        for desktopApp in DesktopApp.knownApps {
-            if desktopApp.canHandle(url: cleanedURL) {
-                NSLog("[URLHandler] Desktop app '\(desktopApp.name)' can handle URL")
-                desktopApp.openURL(cleanedURL)
-                return
-            }
-        }
-        NSLog("[URLHandler] No desktop app can handle URL")
-
-        // Check routing rules
+        // Explicit rules (especially history overrides) must beat automatic app suggestions.
         if let matchingRule = ruleEngine.findMatchingRule(for: cleanedURL, sourceApp: sourceApp) {
-            applyRule(matchingRule, to: cleanedURL)
+            applyRule(matchingRule, to: cleanedURL, sourceApp: sourceApp)
+            return
+        }
+
+        // Check for desktop app handlers when no explicit rule matches.
+        for desktopApp in DesktopApp.knownApps where desktopApp.canHandle(url: cleanedURL) {
+            let token = URLHistory.shared.recordingToken
+            desktopApp.openURL(cleanedURL) {
+                Task { @MainActor in
+                    URLHistory.shared.record(cleanedURL, destination: desktopApp.name,
+                        target: .desktopApp(bundleId: desktopApp.bundleIdentifier), token: token)
+                }
+            }
             return
         }
 
@@ -62,15 +63,15 @@ class URLHandler: NSObject, ObservableObject {
         if case let .browser(browserId) = defaultBrowserPreference {
             // Check domain-specific browser memory (more specific than global default)
             if let remembered = rememberedBrowser(for: cleanedURL) {
-                NSLog("[URLHandler] Using remembered browser '\(remembered.name)' for domain of URL: \(cleanedURL.absoluteString)")
-                remembered.openURL(cleanedURL, profile: nil)
+                NSLog("[URLHandler] Using remembered browser")
+                openAndRecord(cleanedURL, in: remembered)
                 return
             }
 
             // Apply saved default browser preference if available
             if let browser = browserDetector.browsers.first(where: { $0.id == browserId }) {
-                NSLog("[URLHandler] Using saved default browser '\(browser.name)' for URL: \(cleanedURL.absoluteString)")
-                browser.openURL(cleanedURL, profile: nil)
+                NSLog("[URLHandler] Using saved default browser")
+                openAndRecord(cleanedURL, in: browser)
                 return
             }
         }
@@ -81,34 +82,45 @@ class URLHandler: NSObject, ObservableObject {
         showBrowserPicker = true
     }
 
-    private func applyRule(_ rule: RoutingRule, to url: URL) {
+    private func applyRule(_ rule: RoutingRule, to url: URL, sourceApp: String?) {
         switch rule.target {
         case .browser(let browserId, let profileId):
             if let browser = browserDetector.browsers.first(where: { $0.id == browserId }) {
                 let profile = browser.profiles.first(where: { $0.id == profileId })
-                browser.openURL(url, profile: profile)
+                openAndRecord(url, in: browser, profile: profile)
+            } else {
+                pendingURL = url
+                sourceApplication = sourceApp
+                showBrowserPicker = true
             }
 
         case .desktopApp(let bundleId):
             NSLog("[URLHandler] Applying rule with desktop app target: \(bundleId)")
             if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) {
                 NSLog("[URLHandler] Found app at: \(appURL.path)")
+                let token = URLHistory.shared.recordingToken
                 NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { [weak self] app, error in
                     if let error = error {
-                        NSLog("[URLHandler] ERROR: Failed to open with desktop app: \(error.localizedDescription)")
+                        NSLog("[URLHandler] ERROR: Failed to open with desktop app (code %ld)", (error as NSError).code)
                         // Fallback to browser picker on error
                         Task { @MainActor [weak self] in
                             self?.pendingURL = url
+                            self?.sourceApplication = sourceApp
                             self?.showBrowserPicker = true
                         }
                     } else {
                         NSLog("[URLHandler] Successfully opened URL with desktop app")
+                        Task { @MainActor in
+                            URLHistory.shared.record(url, destination: app?.localizedName ?? bundleId,
+                                target: .desktopApp(bundleId: bundleId), token: token)
+                        }
                     }
                 }
             } else {
                 NSLog("[URLHandler] ERROR: Desktop app with bundleId '\(bundleId)' not found - showing browser picker as fallback")
                 // Show browser picker when desktop app is not installed
                 pendingURL = url
+                sourceApplication = sourceApp
                 showBrowserPicker = true
             }
         }
@@ -121,12 +133,23 @@ class URLHandler: NSObject, ObservableObject {
         saveRememberedBrowser(browser, for: url)
 
         // Open the URL first
-        browser.openURL(url, profile: profile)
+        openAndRecord(url, in: browser, profile: profile)
 
         // Clear pending state and close picker
         pendingURL = nil
         sourceApplication = nil
         showBrowserPicker = false
+    }
+
+    private func openAndRecord(_ url: URL, in browser: Browser, profile: BrowserProfile? = nil) {
+        let token = URLHistory.shared.recordingToken
+        browser.openURL(url, profile: profile) { openedProfile in
+            Task { @MainActor in
+                let destination = openedProfile.map { "\(browser.name) · \($0.name)" } ?? browser.name
+                URLHistory.shared.record(url, destination: destination,
+                    target: .browser(browserId: browser.id, profileId: openedProfile?.id), token: token)
+            }
+        }
     }
 
     /// Returns the browser previously used for the domain of the given URL, if any.
@@ -147,7 +170,7 @@ class URLHandler: NSObject, ObservableObject {
         guard let domain = extractDomain(from: url) else { return }
         domainBrowserMap.removeValue(forKey: domain)
         UserDefaults.browsify.set(domainBrowserMap, forKey: domainBrowserMapKey)
-        NSLog("[URLHandler] Cleared remembered browser for domain '\(domain)'")
+        NSLog("[URLHandler] Cleared remembered browser for a domain")
     }
 
     /// Removes all remembered browser–domain associations.
@@ -239,7 +262,7 @@ class URLHandler: NSObject, ObservableObject {
             keysToRemove.forEach { domainBrowserMap.removeValue(forKey: $0) }
         }
         UserDefaults.browsify.set(domainBrowserMap, forKey: domainBrowserMapKey)
-        NSLog("[URLHandler] Remembered browser '\(browser.name)' for domain '\(domain)'")
+        NSLog("[URLHandler] Remembered browser for a domain")
     }
 
     private func loadDomainBrowserMap() -> [String: String] {

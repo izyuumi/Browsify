@@ -95,6 +95,28 @@ final class BrowsifyUITests: XCTestCase {
         attach("05-browser-picker")
     }
 
+    func testHistoryOffersPrefilledBrowserRule() {
+        launch("history")
+        XCTAssertTrue(app.windows["Settings"].waitForExistence(timeout: 5))
+        selectTab("History")
+        let create = app.buttons["history-create-rule"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Safari"].exists)
+        create.click()
+        XCTAssertTrue(app.staticTexts["Add Rule"].waitForExistence(timeout: 3))
+        let browser = app.popUpButtons["Browser"].firstMatch
+        XCTAssertTrue(browser.waitForExistence(timeout: 3))
+        browser.click()
+        app.menuItems["Google Chrome"].click()
+        let add = app.buttons["Add"].firstMatch
+        XCTAssertTrue(add.isEnabled)
+        add.click()
+        selectTab("Rules")
+        XCTAssertTrue(app.staticTexts["Exact Domain"].waitForExistence(timeout: 3))
+        let ruleRow = app.descendants(matching: .tableRow).containing(.staticText, identifier: "Exact Domain").firstMatch
+        XCTAssertTrue(ruleRow.staticTexts["Google Chrome"].exists)
+    }
+
     func testSettingsScreensAndEditors() {
         launch("settings")
 

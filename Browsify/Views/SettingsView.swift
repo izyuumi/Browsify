@@ -11,6 +11,7 @@ enum SettingsTab: Hashable {
     case preferences
     case browsers
     case rules
+    case history
     case profiles
     case about
 }
@@ -58,6 +59,13 @@ struct SettingsView: View {
                 Label("Rules", systemImage: "list.bullet")
             }
             .tag(SettingsTab.rules)
+
+            HistoryView(history: .shared, ruleEngine: ruleEngine, browserDetector: browserDetector,
+                        profileManager: profileManager)
+                .tabItem {
+                    Label("History", systemImage: "clock.arrow.circlepath")
+                }
+                .tag(SettingsTab.history)
 
             ProfilesListView(
                 profileManager: profileManager,
