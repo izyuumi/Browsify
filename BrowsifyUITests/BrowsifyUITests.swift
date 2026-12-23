@@ -1,4 +1,5 @@
 import XCTest
+import AppKit
 
 final class BrowsifyUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -91,8 +92,109 @@ final class BrowsifyUITests: XCTestCase {
 
         let picker = app.dialogs["browser-picker-window"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["browser-picker-screen"].exists)
+        XCTAssertTrue(app.staticTexts["browser-picker-url"].exists)
         attach("05-browser-picker")
+    }
+
+    func testOpeningMultipleHTMLDocumentsShowsEachPickerRequest() throws {
+        launch("settings")
+        XCTAssertTrue(app.windows["Settings"].waitForExistence(timeout: 5))
+
+        // Use LaunchServices' document-open event, targeting only the running test bundle.
+        // Demo mode intercepts browser launches, so no real browser or profile is opened.
+        let installed = NSRunningApplication.runningApplications(withBundleIdentifier: "to.yumi.Browsify")
+        XCTAssertEqual(installed.count, 1, "Expected only the test app")
+        let testApp = try XCTUnwrap(installed.first?.bundleURL)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = folder.appendingPathComponent("report one.html")
+        let second = folder.appendingPathComponent("report two.HTM")
+        try "<html><body>One</body></html>".write(to: first, atomically: true, encoding: .utf8)
+        try "<html><body>Two</body></html>".write(to: second, atomically: true, encoding: .utf8)
+
+        let delivered = expectation(description: "LaunchServices delivered documents")
+        NSWorkspace.shared.open([first, second], withApplicationAt: testApp,
+                                configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            XCTAssertNil(error)
+            delivered.fulfill()
+        }
+        wait(for: [delivered], timeout: 10)
+        let picker = app.dialogs["browser-picker-window"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        // LaunchServices may choose either document order, but neither request may be lost.
+        let urlLabel = picker.staticTexts["browser-picker-url"]
+        XCTAssertTrue(urlLabel.waitForExistence(timeout: 5), app.debugDescription)
+        func filename(_ value: String) -> String? {
+            let decoded = value.removingPercentEncoding ?? value
+            return ["report one.html", "report two.HTM"].first(where: { decoded.hasSuffix($0) })
+        }
+        func displayedFilename() -> String? {
+            // On macOS static text exposes its content as AXValue, not AXTitle.
+            filename(urlLabel.value as? String ?? "") ?? filename(urlLabel.label)
+        }
+        let firstName = try XCTUnwrap(displayedFilename(), "Unexpected URL: \(urlLabel.debugDescription)")
+        let safari = picker.buttons["Open in Safari"].firstMatch
+        XCTAssertTrue(safari.waitForExistence(timeout: 5))
+        safari.click()
+        let secondVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            urlLabel.exists && displayedFilename() != nil && displayedFilename() != firstName
+        }, object: nil)
+        wait(for: [secondVisible], timeout: 5)
+        XCTAssertNotEqual(displayedFilename(), firstName)
+        XCTAssertNotNil(displayedFilename())
+        safari.click()
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: picker)
+        wait(for: [closed], timeout: 5)
+    }
+
+    func testHistoryOffersPrefilledBrowserRule() {
+        launch("history")
+        XCTAssertTrue(app.windows["Settings"].waitForExistence(timeout: 5))
+        selectTab("History")
+        let create = app.buttons["history-create-rule"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Safari"].exists)
+        create.click()
+        XCTAssertTrue(app.staticTexts["Add Rule"].waitForExistence(timeout: 3))
+        let match = app.descendants(matching: .any)["rule-editor-match"].firstMatch
+        XCTAssertTrue(match.waitForExistence(timeout: 5))
+        match.click()
+        let endpoint = app.menuItems["Endpoint"].firstMatch
+        XCTAssertTrue(endpoint.waitForExistence(timeout: 3))
+        endpoint.click()
+        let pattern = app.textFields["rule-editor-pattern"].firstMatch
+        XCTAssertTrue(pattern.waitForExistence(timeout: 3))
+        XCTAssertEqual(pattern.value as? String, "https://docs.example.com/q4-roadmap")
+        let browser = app.descendants(matching: .any)["rule-editor-browser"].firstMatch
+        XCTAssertTrue(browser.waitForExistence(timeout: 5))
+        browser.click()
+        // The status bar also contains a Google Chrome menu item. Choose from
+        // the opened browser pop-up using its native type-select, not that duplicate.
+        app.typeKey("g", modifierFlags: [])
+        app.typeKey(.return, modifierFlags: [])
+        let chromeSelected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (browser.value as? String)?.contains("Google Chrome") == true
+        }, object: nil)
+        wait(for: [chromeSelected], timeout: 5)
+        let add = app.buttons["Add"].firstMatch
+        XCTAssertTrue(add.isEnabled)
+        add.click()
+        selectTab("Rules")
+        XCTAssertTrue(app.staticTexts["Endpoint"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["https://docs.example.com/q4-roadmap"].exists)
+        let edit = app.buttons["Edit rule for https://docs.example.com/q4-roadmap"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5), app.debugDescription)
+        edit.click()
+        // Reopen this exact saved rule instead of matching a potentially unrelated
+        // browser name in the combined accessibility element of another row.
+        let savedMatch = app.descendants(matching: .any)["rule-editor-match"].firstMatch
+        let savedPattern = app.textFields["rule-editor-pattern"].firstMatch
+        let savedBrowser = app.descendants(matching: .any)["rule-editor-browser"].firstMatch
+        XCTAssertTrue(savedMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(savedMatch.value as? String, "Endpoint")
+        XCTAssertEqual(savedPattern.value as? String, "https://docs.example.com/q4-roadmap")
+        XCTAssertEqual(savedBrowser.value as? String, "Google Chrome")
     }
 
     func testSettingsScreensAndEditors() {

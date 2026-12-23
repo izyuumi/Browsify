@@ -41,12 +41,17 @@ enum UIScreenshotExporter {
         try capture(alert: openLinkAlert, name: "03-open-link-alert", directory: directory)
         try capture(alert: delegate.makeInvalidAddressAlert(), name: "04-invalid-address-alert", directory: directory)
 
+        guard URLHistory.shared.entries.first?.url == DemoData.pickerURL else {
+            throw ScreenshotError.missingView("history entry after demo redirection")
+        }
+
         for (index, tab, name) in [
             (5, SettingsTab.preferences, "settings-preferences"),
             (6, SettingsTab.browsers, "settings-browsers"),
             (7, SettingsTab.rules, "settings-rules"),
             (8, SettingsTab.profiles, "settings-profiles"),
-            (9, SettingsTab.about, "settings-about")
+            (9, SettingsTab.about, "settings-about"),
+            (13, SettingsTab.history, "settings-history")
         ] {
             try capture(
                 SettingsView(

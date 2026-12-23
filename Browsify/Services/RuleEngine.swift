@@ -16,8 +16,9 @@ class RuleEngine: ObservableObject {
         loadRules()
     }
 
-    func addRule(_ rule: RoutingRule) {
-        rules.append(rule)
+    func addRule(_ rule: RoutingRule, first: Bool = false) {
+        if first { rules.insert(rule, at: 0) }
+        else { rules.append(rule) }
         saveRules()
     }
 

@@ -9,6 +9,9 @@ enum RuleMatchType: String, Codable, CaseIterable {
     case domain = "Domain"
     case urlPattern = "URL Pattern"
     case sourceApp = "Source App"
+    case exactDomain = "Exact Domain"
+    case exactURL = "Exact URL"
+    case endpoint = "Endpoint"
 }
 
 enum RuleTarget: Codable, Hashable {
@@ -66,6 +69,10 @@ struct RoutingRule: Identifiable, Codable {
 
     func matches(url: URL, sourceApp: String?) -> Bool {
         guard isEnabled else { return false }
+        if url.isFileURL {
+            guard BrowsifyOpenURL.isLocalHTML(url), case .browser = target else { return false }
+            if matchType == .domain || matchType == .exactDomain { return false }
+        }
 
         switch matchType {
         case .domain:
@@ -86,10 +93,42 @@ struct RoutingRule: Identifiable, Codable {
                 trailingAnchor: false
             )
 
+        case .exactDomain:
+            guard let host = url.host, !pattern.isEmpty else { return false }
+            return host.caseInsensitiveCompare(pattern) == .orderedSame
+
+        case .exactURL:
+            return !pattern.isEmpty && url.absoluteString == pattern
+
+        case .endpoint:
+            guard let expected = URL(string: pattern),
+                  let actual = Self.endpointPattern(for: url),
+                  let expectedEndpoint = Self.endpointPattern(for: expected) else { return false }
+            return actual == expectedEndpoint
+
         case .sourceApp:
             guard let sourceApp = sourceApp else { return false }
             return RoutingRule.wildcardMatch(text: sourceApp, pattern: pattern, caseInsensitive: true)
         }
+    }
+
+    /// Match a single origin and path, regardless of query or fragment.
+    /// Preserve encoded path boundaries and nondefault ports.
+    static func endpointPattern(for url: URL) -> String? {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = components.host?.lowercased(), !host.isEmpty,
+              components.user == nil, components.password == nil else { return nil }
+        components.scheme = scheme
+        components.host = host
+        if (scheme == "https" && components.port == 443) ||
+            (scheme == "http" && components.port == 80) {
+            components.port = nil
+        }
+        if components.percentEncodedPath.isEmpty { components.percentEncodedPath = "/" }
+        components.query = nil
+        components.fragment = nil
+        return components.string
     }
 
     // MARK: - Wildcard Matching

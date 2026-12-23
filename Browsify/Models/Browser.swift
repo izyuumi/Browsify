@@ -49,11 +49,12 @@ struct Browser: Identifiable, Codable, Hashable {
         return nil
     }
 
-    func openURL(_ url: URL, profile: BrowserProfile? = nil) {
+    func openURL(_ url: URL, profile: BrowserProfile? = nil, onOpened: ((BrowserProfile?) -> Void)? = nil) {
         #if DEBUG
         // Demo data must never launch the user's real browsers or create real browser profiles.
-        if DemoData.isEnabled {
-            NSLog("[Demo] Would open \(url.absoluteString) in \(name)")
+        if DemoData.isEnabled && !DemoData.permitsHostedHTMLHandoff(self, url: url) {
+            NSLog("[Demo] Would open URL in \(name)")
+            onOpened?(profile)
             return
         }
         #endif
@@ -61,13 +62,13 @@ struct Browser: Identifiable, Codable, Hashable {
 
         // Custom browsers retain the security scope received when the user selected their
         // application bundle; opening through it keeps that grant active for the launch.
-        let openedWithBookmark = AccessManager.shared.withBrowserApplicationAccess(at: path) { applicationURL in
-            open(url, in: [applicationURL], arguments: arguments)
+        let openedWithBookmark: Void? = AccessManager.shared.withBrowserApplicationAccess(at: path) { applicationURL in
+            open(url, in: [applicationURL], arguments: arguments, profile: arguments.isEmpty ? nil : profile, onOpened: onOpened)
         }
 
         guard openedWithBookmark == nil else { return }
 
-        open(url, in: launchCandidateURLs(), arguments: arguments)
+        open(url, in: launchCandidateURLs(), arguments: arguments, profile: arguments.isEmpty ? nil : profile, onOpened: onOpened)
     }
 
     /// Locations to try, in order, when launching this browser.
@@ -97,7 +98,7 @@ struct Browser: Identifiable, Codable, Hashable {
 
     /// Opens the URL in the first candidate that accepts it, degrading to a plain launch
     /// (no profile arguments) before giving up so a link never silently fails to open.
-    private func open(_ url: URL, in candidateURLs: [URL], arguments: [String]) {
+    private func open(_ url: URL, in candidateURLs: [URL], arguments: [String], profile: BrowserProfile?, onOpened: ((BrowserProfile?) -> Void)?) {
         guard let applicationURL = candidateURLs.first else {
             Self.logger.error("No launchable location for browser \(name, privacy: .public)")
             return
@@ -110,15 +111,18 @@ struct Browser: Identifiable, Codable, Hashable {
         configuration.arguments = arguments
 
         NSWorkspace.shared.open([url], withApplicationAt: applicationURL, configuration: configuration) { _, error in
-            guard let error else { return }
+            guard let error else {
+                onOpened?(profile)
+                return
+            }
 
-            Self.logger.error("Unable to open URL at \(applicationURL.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            Self.logger.error("Unable to open URL in browser (code \((error as NSError).code, privacy: .public))")
 
             if !remainingCandidates.isEmpty {
-                self.open(url, in: remainingCandidates, arguments: arguments)
+                self.open(url, in: remainingCandidates, arguments: arguments, profile: profile, onOpened: onOpened)
             } else if !arguments.isEmpty {
                 // The profile arguments may be what the browser rejected — retry plainly.
-                self.open(url, in: candidateURLs, arguments: [])
+                self.open(url, in: candidateURLs, arguments: [], profile: nil, onOpened: onOpened)
             }
         }
     }

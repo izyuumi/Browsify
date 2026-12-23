@@ -10,7 +10,8 @@ Browsify is a native macOS menu bar app for people who keep work, personal, and 
 
 ## What it does
 
-- Routes URLs by domain or URL pattern
+- Routes URLs by domain, URL pattern, exact URL, or endpoint
+- Optional local redirection history in Settings → History; create browser rules directly from a past link
 - Opens links in a specific Chrome, Firefox, Brave, Edge, Vivaldi, or Chromium profile
 - Supports Arc, Safari, Orion, Opera, DuckDuckGo, and other installed browsers as destinations
 - Sends supported links directly to Mac apps such as Zoom, Teams, and Slack
