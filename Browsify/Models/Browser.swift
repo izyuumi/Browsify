@@ -52,7 +52,7 @@ struct Browser: Identifiable, Codable, Hashable {
     func openURL(_ url: URL, profile: BrowserProfile? = nil, onOpened: ((BrowserProfile?) -> Void)? = nil) {
         #if DEBUG
         // Demo data must never launch the user's real browsers or create real browser profiles.
-        if DemoData.isEnabled {
+        if DemoData.isEnabled && !DemoData.permitsHostedHTMLHandoff(self, url: url) {
             NSLog("[Demo] Would open URL in \(name)")
             onOpened?(profile)
             return

@@ -26,6 +26,26 @@ enum DemoData {
     static let isEnabled = ProcessInfo.processInfo.arguments.contains("--demo-data")
         || ProcessInfo.processInfo.arguments.contains("--export-ui-screens")
 
+    // Only the separately built hosted fixture app may forward to a real synthetic receiver.
+    private static let hostedReceiver: Browser? = {
+        guard isEnabled, Bundle.main.bundleIdentifier == "to.yumi.Browsify.HTMLFixture",
+              let path = argument("hosted-html-receiver") else { return nil }
+        let app = URL(fileURLWithPath: path).standardizedFileURL
+        guard app.lastPathComponent == "Receiver.app",
+              Bundle(url: app)?.bundleIdentifier == "to.yumi.Browsify.HTMLReceiverFixture" else { return nil }
+        return Browser(id: UUID(uuidString: "10000000-0000-0000-0000-000000000099")!,
+                       name: "Synthetic HTML Receiver", bundleIdentifier: nil, path: app.path)
+    }()
+
+    static func permitsHostedHTMLHandoff(_ browser: Browser, url: URL) -> Bool {
+        guard let receiver = hostedReceiver, browser == receiver,
+              BrowsifyOpenURL.isLocalHTML(url) else { return false }
+        let root = URL(fileURLWithPath: receiver.path).deletingLastPathComponent()
+        let expected = root.appendingPathComponent("input/report 日本語 space.html")
+        return url.standardizedFileURL.path.precomposedStringWithCanonicalMapping
+            == expected.standardizedFileURL.path.precomposedStringWithCanonicalMapping
+    }
+
     static let suiteName = (Bundle.main.bundleIdentifier ?? "Browsify") + ".DemoData"
     static let pickerURL = URL(string: "https://docs.example.com/q4-roadmap")!
 
@@ -57,7 +77,7 @@ enum DemoData {
         )
     ]
 
-    static let browsers: [Browser] = [
+    static let browsers: [Browser] = hostedReceiver.map { [$0] } ?? [
         browser(1, "Safari", "com.apple.Safari"),
         browser(2, "Google Chrome", "com.google.Chrome", profiles: chromeProfiles),
         browser(
@@ -68,6 +88,7 @@ enum DemoData {
     ]
 
     static var rules: [RoutingRule] {
+        if hostedReceiver != nil { return [] }
         let safari = browsers[0].id
         let chrome = browsers[1].id
         return [
@@ -91,6 +112,11 @@ enum DemoData {
         defaults.set(try? JSONEncoder().encode(profiles), forKey: "profiles")
         defaults.set(profiles[0].id.uuidString, forKey: "activeProfileId")
         defaults.set(true, forKey: "stripTrackingParameters")
+        if let receiver = hostedReceiver {
+            defaults.set(receiver.id.uuidString, forKey: "defaultBrowserPreference")
+            defaults.set(true, forKey: "hasCompletedWelcome")
+            defaults.set(false, forKey: "showMenuBarIcon")
+        }
         return defaults
     }
 
