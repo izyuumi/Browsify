@@ -49,10 +49,13 @@ final class URLHistoryTests: XCTestCase {
         let history = URLHistory(defaults: defaults)
         history.setEnabled(true)
         let target = RuleTarget.desktopApp(bundleId: "example.app")
-        for value in ["https://name:password@example.com/", "file:///tmp/example", "mailto:a@example.com"] {
+        for value in ["https://name:password@example.com/", "file:///tmp/example.html", "file:///tmp/My%20Report.HTM", "mailto:a@example.com"] {
             history.record(try XCTUnwrap(URL(string: value)), destination: "App", target: target, token: history.recordingToken)
         }
         XCTAssertTrue(history.entries.isEmpty)
+        let webHTML = try XCTUnwrap(URL(string: "https://example.com/report.html"))
+        history.record(webHTML, destination: "Browser", target: .browser(browserId: UUID(), profileId: nil), token: history.recordingToken)
+        XCTAssertEqual(history.entries.map(\.url), [webHTML])
     }
 
     func testHistoryPatternsMatchOnlyTheirSelectedScopeAndWinOverOldRules() throws {

@@ -85,11 +85,12 @@ Turn recent links into routing rules.
 • Optional redirection history shows where Browsify opened your links, stored only on your Mac
 • Create a rule for an exact domain, URL, or endpoint directly from history
 • New rules take priority over automatic app routing
+• Open local HTML and HTM documents in your preferred browser; local files are not recorded in history
 • Disable recording or clear history whenever you want, without removing your rules
 
 ## Review Notes (for App Review)
 
-Browsify is a default-browser utility (same category as long-approved apps like Velja). It never displays web content itself — it receives a clicked http/https link and hands it off to a real browser or app, chosen by the user's rules.
+Browsify is a default-browser utility (same category as long-approved apps like Velja). It never displays web content itself — it receives a clicked http/https link or a local HTML document and hands it off to a real browser or app, chosen by the user's rules.
 
 Browsify can be exercised without changing the default browser: choose "Test Browsify with a Link…" from the menu bar icon or Welcome window. It routes the link through the same path as a link clicked in another app.
 
@@ -100,7 +101,8 @@ To test (about one minute):
 3. Full end-to-end check — in the Welcome window click "Set as Default Browser" and confirm the macOS system prompt. The Welcome window then shows "Browsify is your default browser". Now click any http/https link in another app (Mail, Messages), or run `open https://www.apple.com` in Terminal; the same picker appears. This works whether or not Browsify is already running.
 4. For rule-based routing: open Settings from the menu bar icon, go to Rules, add a rule — Match "Domain", Pattern "apple.com", Open With Safari. An apple.com link now opens in Safari immediately with no picker; other links still show the picker.
 5. To test History, enable Record redirection history in Settings > History. Use Open a Link… and hand a synthetic test URL to a browser. Select Create Rule… beside it, choose a match type and browser, then Add. The new rule appears at the top of Settings > Rules. Disable recording or clear history independently; the rule remains.
-6. To restore the previous default: System Settings > Desktop & Dock > Default web browser.
+6. In Finder, create a local test HTML file and use Open With > Browsify. Select a browser in the picker. HTML documents stay outside History.
+7. To restore the previous default: System Settings > Desktop & Dock > Default web browser.
 
 Note on step 3: routing links from other apps requires Browsify to be the default browser. Until macOS is told to deliver http/https links to it, no links reach the app. This is inherent to this category of utility (the same as long-approved apps such as Velja), which is why step 2 exists.
 

@@ -13,6 +13,20 @@ enum DefaultBrowserPreference: Equatable {
     case browser(UUID)
 }
 
+enum BrowsifyOpenURL {
+    static func isLocalHTML(_ url: URL) -> Bool {
+        guard url.isFileURL, !url.hasDirectoryPath else { return false }
+        let host = url.host?.lowercased() ?? ""
+        guard host.isEmpty || host == "localhost" else { return false }
+        return ["html", "htm", "shtml", "xhtml"].contains(url.pathExtension.lowercased())
+    }
+
+    static func isSupported(_ url: URL) -> Bool {
+        if url.isFileURL { return isLocalHTML(url) }
+        return ["http", "https"].contains(url.scheme?.lowercased() ?? "") && !(url.host ?? "").isEmpty
+    }
+}
+
 @MainActor
 class URLHandler: NSObject, ObservableObject {
     static let shared = URLHandler()
@@ -29,6 +43,7 @@ class URLHandler: NSObject, ObservableObject {
     private let domainBrowserMapKey = "domainBrowserMap"
     private let maxDomainBrowserMapSize = 500
     private var domainBrowserMap: [String: String] = [:]
+    private var queuedRequests: [(URL, String?)] = []
 
     private override init() {
         super.init()
@@ -38,6 +53,15 @@ class URLHandler: NSObject, ObservableObject {
     }
 
     func handleURL(_ url: URL, sourceApp: String?) {
+        guard BrowsifyOpenURL.isSupported(url) else { return }
+        if pendingURL != nil && showBrowserPicker {
+            queuedRequests.append((url, sourceApp))
+            return
+        }
+        routeURL(url, sourceApp: sourceApp)
+    }
+
+    private func routeURL(_ url: URL, sourceApp: String?) {
         // Clean URL (strip tracking parameters)
         let cleanedURL = urlCleaner.cleanURL(url, stripTracking: urlCleaner.shouldStripTracking())
 
@@ -48,7 +72,7 @@ class URLHandler: NSObject, ObservableObject {
         }
 
         // Check for desktop app handlers when no explicit rule matches.
-        for desktopApp in DesktopApp.knownApps where desktopApp.canHandle(url: cleanedURL) {
+        for desktopApp in DesktopApp.knownApps where !cleanedURL.isFileURL && desktopApp.canHandle(url: cleanedURL) {
             let token = URLHistory.shared.recordingToken
             desktopApp.openURL(cleanedURL) {
                 Task { @MainActor in
@@ -135,10 +159,7 @@ class URLHandler: NSObject, ObservableObject {
         // Open the URL first
         openAndRecord(url, in: browser, profile: profile)
 
-        // Clear pending state and close picker
-        pendingURL = nil
-        sourceApplication = nil
-        showBrowserPicker = false
+        completePickerRequest()
     }
 
     private func openAndRecord(_ url: URL, in browser: Browser, profile: BrowserProfile? = nil) {
@@ -181,10 +202,17 @@ class URLHandler: NSObject, ObservableObject {
     }
 
     func cancelPicker() {
-        // Called when user cancels without selecting a browser
+        completePickerRequest()
+    }
+
+    private func completePickerRequest() {
         pendingURL = nil
         sourceApplication = nil
-        showBrowserPicker = false
+        while pendingURL == nil && !queuedRequests.isEmpty {
+            let (url, sourceApp) = queuedRequests.removeFirst()
+            routeURL(url, sourceApp: sourceApp)
+        }
+        showBrowserPicker = pendingURL != nil
     }
 
     func getBrowserDetector() -> BrowserDetector {
@@ -245,7 +273,7 @@ class URLHandler: NSObject, ObservableObject {
 
     /// Extracts a normalised domain (without "www." prefix) from a URL.
     private func extractDomain(from url: URL) -> String? {
-        guard let host = url.host, !host.isEmpty else { return nil }
+        guard !url.isFileURL, let host = url.host, !host.isEmpty else { return nil }
         let normalized = host.lowercased()
         return normalized.hasPrefix("www.") ? String(normalized.dropFirst(4)) : normalized
     }

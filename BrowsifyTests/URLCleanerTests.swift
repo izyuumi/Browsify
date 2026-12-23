@@ -39,4 +39,12 @@ final class URLCleanerTests: XCTestCase {
 
         XCTAssertEqual(cleaner.cleanURL(url), url)
     }
+
+    func testLocalHTMLFileIsNotRewrittenByTrackingRemoval() throws {
+        let file = try XCTUnwrap(URL(string: "file:///tmp/My%20Report.html?utm_source=local#section"))
+        XCTAssertEqual(cleaner.cleanURL(file), file)
+        let web = try XCTUnwrap(URL(string: "https://example.com/My%20Report.html?utm_source=web#section"))
+        XCTAssertEqual(cleaner.cleanURL(web).absoluteString, "https://example.com/My%20Report.html#section")
+    }
+
 }

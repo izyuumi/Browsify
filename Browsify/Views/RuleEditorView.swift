@@ -249,7 +249,10 @@ struct RuleEditorView: View {
         case .exactDomain:
             guard let url = URL(string: "https://\(pattern)") else { return false }
             return url.host?.caseInsensitiveCompare(pattern) == .orderedSame
-        case .exactURL, .endpoint:
+        case .exactURL:
+            guard let url = URL(string: pattern) else { return false }
+            return (RoutingRule.endpointPattern(for: url) != nil || BrowsifyOpenURL.isLocalHTML(url)) && url.absoluteString == pattern
+        case .endpoint:
             guard let url = URL(string: pattern) else { return false }
             return RoutingRule.endpointPattern(for: url) != nil && url.absoluteString == pattern
         default:

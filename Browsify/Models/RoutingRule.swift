@@ -69,6 +69,10 @@ struct RoutingRule: Identifiable, Codable {
 
     func matches(url: URL, sourceApp: String?) -> Bool {
         guard isEnabled else { return false }
+        if url.isFileURL {
+            guard BrowsifyOpenURL.isLocalHTML(url), case .browser = target else { return false }
+            if matchType == .domain || matchType == .exactDomain { return false }
+        }
 
         switch matchType {
         case .domain:

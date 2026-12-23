@@ -48,7 +48,7 @@ class URLCleaner {
     private init() {}
 
     func cleanURL(_ url: URL, stripTracking: Bool = true) -> URL {
-        guard stripTracking else { return url }
+        guard stripTracking, !url.isFileURL else { return url }
 
         var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
 

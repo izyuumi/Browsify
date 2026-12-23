@@ -1,4 +1,5 @@
 import XCTest
+import AppKit
 
 final class BrowsifyUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -93,6 +94,48 @@ final class BrowsifyUITests: XCTestCase {
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["browser-picker-screen"].exists)
         attach("05-browser-picker")
+    }
+
+    func testOpeningMultipleHTMLDocumentsShowsEachPickerRequest() throws {
+        launch("settings")
+        XCTAssertTrue(app.windows["Settings"].waitForExistence(timeout: 5))
+
+        // Use LaunchServices' document-open event, targeting only the running test bundle.
+        // Demo mode intercepts browser launches, so no real browser or profile is opened.
+        let installed = NSRunningApplication.runningApplications(withBundleIdentifier: "to.yumi.Browsify")
+        XCTAssertEqual(installed.count, 1, "Expected only the test app")
+        let testApp = try XCTUnwrap(installed.first?.bundleURL)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = folder.appendingPathComponent("report one.html")
+        let second = folder.appendingPathComponent("report two.HTM")
+        try "<html><body>One</body></html>".write(to: first, atomically: true, encoding: .utf8)
+        try "<html><body>Two</body></html>".write(to: second, atomically: true, encoding: .utf8)
+
+        let delivered = expectation(description: "LaunchServices delivered documents")
+        NSWorkspace.shared.open([first, second], withApplicationAt: testApp,
+                                configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            XCTAssertNil(error)
+            delivered.fulfill()
+        }
+        wait(for: [delivered], timeout: 10)
+        let picker = app.dialogs["browser-picker-window"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        // LaunchServices may choose either document order, but neither request may be lost.
+        let one = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "report%20one.html")).firstMatch
+        let two = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "report%20two.HTM")).firstMatch
+        let firstVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in one.exists || two.exists }, object: nil)
+        wait(for: [firstVisible], timeout: 5)
+        let oneWasFirst = one.exists
+        let safari = app.buttons["Open in Safari"].firstMatch
+        XCTAssertTrue(safari.waitForExistence(timeout: 5))
+        safari.click()
+        let remaining = oneWasFirst ? two : one
+        XCTAssertTrue(remaining.waitForExistence(timeout: 5))
+        safari.click()
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: picker)
+        wait(for: [closed], timeout: 5)
     }
 
     func testHistoryOffersPrefilledBrowserRule() {

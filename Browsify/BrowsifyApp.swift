@@ -206,9 +206,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let files = urls.filter(BrowsifyOpenURL.isLocalHTML)
+        guard !files.isEmpty else { return }
+        receivedURLDuringLaunch = true
+        let sourceApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        for file in files {
+            URLHandler.shared.handleURL(file, sourceApp: sourceApp)
+        }
+    }
+
     @objc func handleGetURLEvent(_ event: NSAppleEventDescriptor, withReplyEvent replyEvent: NSAppleEventDescriptor) {
         guard let urlString = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
-              let url = URL(string: urlString) else {
+              let url = URL(string: urlString), BrowsifyOpenURL.isSupported(url) else {
             return
         }
 
@@ -526,8 +536,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let entered = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let candidate = entered.isEmpty ? "https://www.apple.com" : entered
         let normalized = candidate.contains("://") ? candidate : "https://\(candidate)"
+        let openURL = candidate.hasPrefix("/") ? URL(fileURLWithPath: candidate) : URL(string: normalized)
 
-        guard let url = URL(string: normalized), url.host != nil else {
+        guard let url = openURL, BrowsifyOpenURL.isSupported(url) else {
             let error = makeInvalidAddressAlert()
             error.runModal()
             return

@@ -88,6 +88,23 @@ final class RuleEngineTests: XCTestCase {
         XCTAssertTrue(reader.rules.contains(where: { $0.id == rule.id }))
     }
 
+    func testLocalHTMLRoutesOnlyThroughBrowserRules() throws {
+        let file = URL(fileURLWithPath: "/tmp/My Report.HTML")
+        let browser = RuleTarget.browser(browserId: UUID(), profileId: nil)
+        let desktop = makeRule(matchType: .sourceApp, pattern: "com.apple.finder")
+        let exact = makeRule(matchType: .exactURL, pattern: file.absoluteString, target: browser)
+        let extensionRule = makeRule(matchType: .urlPattern, pattern: "file:///*.HTML", target: browser)
+        let hostRule = makeRule(matchType: .domain, pattern: "*", target: browser)
+        let engine = RuleEngine(defaults: defaults)
+        engine.rules = [desktop, hostRule, exact, extensionRule]
+        XCTAssertEqual(engine.findMatchingRule(for: file, sourceApp: "com.apple.finder")?.id, exact.id)
+        engine.rules = [desktop, hostRule, extensionRule]
+        XCTAssertEqual(engine.findMatchingRule(for: file, sourceApp: "com.apple.finder")?.id, extensionRule.id)
+        XCTAssertNil(engine.findMatchingRule(for: URL(fileURLWithPath: "/tmp/report.pdf"), sourceApp: "com.apple.finder"))
+        let web = try XCTUnwrap(URL(string: "https://example.com/report.html"))
+        XCTAssertEqual(engine.findMatchingRule(for: web, sourceApp: "com.apple.finder")?.id, desktop.id)
+    }
+
     private func makeRule(
         matchType: RuleMatchType,
         pattern: String,
