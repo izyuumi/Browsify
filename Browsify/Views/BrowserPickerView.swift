@@ -35,6 +35,8 @@ struct BrowserPickerView: View {
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity)
                     .help(url.absoluteString)
+                    .accessibilityLabel(url.absoluteString)
+                    .accessibilityIdentifier("browser-picker-url")
             }
 
             if browserDetector.browsers.isEmpty {
@@ -79,7 +81,6 @@ struct BrowserPickerView: View {
         )
         .shadow(color: Color.black.opacity(0.2), radius: 16, x: 0, y: 8)
         .allowsHitTesting(true)
-        .accessibilityIdentifier("browser-picker-screen")
         .onAppear {
             // Setup keyboard shortcuts and ESC
             eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in

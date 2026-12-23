@@ -92,7 +92,7 @@ final class BrowsifyUITests: XCTestCase {
 
         let picker = app.dialogs["browser-picker-window"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["browser-picker-screen"].exists)
+        XCTAssertTrue(app.staticTexts["browser-picker-url"].exists)
         attach("05-browser-picker")
     }
 
@@ -123,16 +123,22 @@ final class BrowsifyUITests: XCTestCase {
         let picker = app.dialogs["browser-picker-window"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
         // LaunchServices may choose either document order, but neither request may be lost.
-        let one = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "report%20one.html")).firstMatch
-        let two = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "report%20two.HTM")).firstMatch
-        let firstVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in one.exists || two.exists }, object: nil)
-        wait(for: [firstVisible], timeout: 5)
-        let oneWasFirst = one.exists
-        let safari = app.buttons["Open in Safari"].firstMatch
+        let urlLabel = picker.staticTexts["browser-picker-url"]
+        XCTAssertTrue(urlLabel.waitForExistence(timeout: 5), app.debugDescription)
+        func filename(_ value: String) -> String? {
+            let decoded = value.removingPercentEncoding ?? value
+            return ["report one.html", "report two.HTM"].first(where: { decoded.hasSuffix($0) })
+        }
+        let firstName = try XCTUnwrap(filename(urlLabel.label), "Unexpected URL: \(urlLabel.label)")
+        let safari = picker.buttons["Open in Safari"].firstMatch
         XCTAssertTrue(safari.waitForExistence(timeout: 5))
         safari.click()
-        let remaining = oneWasFirst ? two : one
-        XCTAssertTrue(remaining.waitForExistence(timeout: 5))
+        let secondVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            urlLabel.exists && filename(urlLabel.label) != nil && filename(urlLabel.label) != firstName
+        }, object: nil)
+        wait(for: [secondVisible], timeout: 5)
+        XCTAssertNotEqual(filename(urlLabel.label), firstName)
+        XCTAssertNotNil(filename(urlLabel.label))
         safari.click()
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: picker)
         wait(for: [closed], timeout: 5)
@@ -159,9 +165,14 @@ final class BrowsifyUITests: XCTestCase {
         let browser = app.descendants(matching: .any)["rule-editor-browser"].firstMatch
         XCTAssertTrue(browser.waitForExistence(timeout: 5))
         browser.click()
-        let chrome = app.menuItems["Google Chrome"].firstMatch
-        XCTAssertTrue(chrome.waitForExistence(timeout: 3))
-        chrome.click()
+        // The status bar also contains a Google Chrome menu item. Choose from
+        // the opened browser pop-up using its native type-select, not that duplicate.
+        app.typeKey("g", modifierFlags: [])
+        app.typeKey(.return, modifierFlags: [])
+        let chromeSelected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (browser.value as? String)?.contains("Google Chrome") == true
+        }, object: nil)
+        wait(for: [chromeSelected], timeout: 5)
         let add = app.buttons["Add"].firstMatch
         XCTAssertTrue(add.isEnabled)
         add.click()
